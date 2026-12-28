@@ -37,6 +37,13 @@ import {
   isTemplateWebhookField,
 } from '@/lib/whatsapp/template-webhook'
 import { applyMessageStatus } from '@/lib/whatsapp/message-status-sync'
+import { sendPushToAccount } from '@/lib/notifications/web-push'
+import {
+  buildNotificationContent,
+  conversationHref,
+  pickContactDisplayName,
+} from '@/lib/notifications/browser-notify'
+import type { ContentType } from '@/types'
 
 // The `after()` callback in POST runs within this route's max duration.
 // Inbound processing can fan out to per-media Meta verification calls, so
@@ -832,6 +839,28 @@ async function processMessage(
   // so the broadcast's `replied_count` advances (via the aggregate
   // trigger installed in migration 003).
   await flagBroadcastReplyIfAny(accountId, contactRecord.id)
+
+  // Dispatch Web Push notifications to subscribed mobile/desktop devices.
+  // Awaited inside `after()` so serverless runtimes don't freeze delivery
+  // mid-flight (issue #301); errors are caught so the webhook never fails.
+  const pushContent = buildNotificationContent(
+    {
+      id: insertedRows[0].id as string,
+      conversation_id: conversation.id,
+      sender_type: 'customer',
+      content_type: contentType as ContentType,
+      content_text: contentText,
+    },
+    pickContactDisplayName(contactRecord)
+  )
+  await sendPushToAccount(supabaseAdmin(), accountId, {
+    title: pushContent.title,
+    body: pushContent.body || 'New WhatsApp message',
+    tag: conversation.id,
+    url: conversationHref(conversation.id),
+  }).catch((err) => {
+    console.error('[webhook] web-push dispatch failed:', err)
+  })
 
   // ============================================================
   // Flow runner dispatch.

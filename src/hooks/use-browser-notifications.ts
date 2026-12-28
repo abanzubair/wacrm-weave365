@@ -17,6 +17,7 @@ import {
   viewedConversationFromLocation,
   type NotificationLabels,
 } from "@/lib/notifications/browser-notify";
+import { getCurrentPushSubscription } from "@/lib/notifications/push-client";
 
 const serverSnapshot = () => false;
 
@@ -81,6 +82,12 @@ export function useBrowserNotifications(): void {
     let cancelled = false;
 
     const notify = async (msg: Message) => {
+      // Skip foreground alerts when this device has an active Web Push
+      // subscription — the service worker already delivers the alert
+      // (and suppresses it if the user is viewing this conversation).
+      const activePush = await getCurrentPushSubscription();
+      if (cancelled || activePush) return;
+
       // One small select to put the contact's name in the title. A
       // failure here just means the generic fallback title.
       const { data } = await supabase
