@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
@@ -187,13 +188,27 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
         {/* Logo row. On mobile we put a close button here; on desktop the
             close button is hidden since the sidebar is always-visible. */}
         <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
-          <Link href="/dashboard" className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-              <MessageSquare className="h-4 w-4" />
-            </div>
-            <span className="text-sm font-semibold text-foreground">
-              {t("title")}
-            </span>
+          <Link
+            href="/dashboard"
+            className="flex min-w-0 items-center"
+            aria-label="Weave 365"
+          >
+            <Image
+              src="/weave365-logo.png"
+              alt="Weave 365"
+              width={300}
+              height={56}
+              priority
+              className="h-8 w-auto dark:hidden"
+            />
+            <Image
+              src="/weave365-logo-dark.png"
+              alt="Weave 365"
+              width={300}
+              height={56}
+              priority
+              className="hidden h-8 w-auto dark:block"
+            />
           </Link>
           <button
             type="button"
