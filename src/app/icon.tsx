@@ -1,12 +1,7 @@
 import { ImageResponse } from "next/og";
 
-// Replaces the default Next.js favicon with the brand mark — Hostinger
-// violet rounded square + white chat-square glyph — matching the
-// sidebar logo in `src/components/layout/sidebar.tsx`. Next.js renders
-// this at build time and auto-injects <link rel="icon"> into <head>.
-//
-// This route takes precedence over src/app/favicon.ico, which is the
-// Next.js default and can stay on disk harmlessly (or be removed).
+// Brand favicon using the Weave 365 three-circle emblem matching
+// `public/weave365-logo.png` (#0765ed, #ffaf00, #f32120).
 
 export const runtime = "edge";
 export const size = { width: 32, height: 32 };
@@ -22,21 +17,14 @@ export default function Icon() {
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          background: "#7c3aed", // primary (Hostinger-aligned purple)
-          borderRadius: 6,
+          background: "#ffffff",
+          borderRadius: 8,
         }}
       >
-        <svg
-          width="20"
-          height="20"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="#ffffff"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+        <svg width="26" height="26" viewBox="0 0 64 64" fill="none">
+          <circle cx="25" cy="24" r="20" fill="#0765ed" />
+          <circle cx="43" cy="41" r="14.5" fill="#ffaf00" />
+          <circle cx="14" cy="44" r="10.5" fill="#f32120" />
         </svg>
       </div>
     ),
