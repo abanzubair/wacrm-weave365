@@ -60,8 +60,7 @@ import { useCan } from '@/hooks/use-can';
 import { GatedButton } from '@/components/ui/gated-button';
 import { useLocale, useTranslations } from 'next-intl';
 import {
-  contactSearchFilter,
-  contactSearchPattern,
+  contactRpcSearchPattern,
 } from '@/lib/contacts/search-filter';
 import { pageAfterRangeError, pageAfterShrink } from '@/lib/contacts/page-bounds';
 
@@ -86,6 +85,7 @@ export default function ContactsPage() {
   const [totalCount, setTotalCount] = useState(0);
   // Tag filter — contacts shown must have ANY of these tags (OR).
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
+  const [tagFilterSearch, setTagFilterSearch] = useState('');
   const [countryCode, setCountryCode] = useState<string | null>(null);
 
   // Modals
@@ -145,14 +145,13 @@ export default function ContactsPage() {
     let count: number;
     let countIsExact = true;
 
-    if (selectedTagIds.length > 0) {
-      // Tag filter active — resolve it server-side (join + distinct +
-      // windowed total count + pagination) so a tag covering many
-      // contacts can't silently truncate the result or overflow an IN
-      // clause. See migration 025_filter_contacts_by_tags.
+    if (selectedTagIds.length > 0 || term.length > 0) {
+      // Tag filter or text search active — resolve server-side so search
+      // matches contact name, company, phone, email, AND linked tag names
+      // (with exact pagination and total count). See migrations 025 & 075.
       const { data, error } = await supabase.rpc('filter_contacts_by_tags', {
         p_tag_ids: selectedTagIds,
-        p_search: contactSearchPattern(term),
+        p_search: contactRpcSearchPattern(term),
         p_phone_pattern: phonePattern,
         p_limit: PAGE_SIZE,
         p_offset: from,
@@ -174,8 +173,6 @@ export default function ContactsPage() {
         .order('created_at', { ascending: false })
         .range(from, to);
 
-      const searchFilter = contactSearchFilter(term, { includeEmail: true });
-      if (searchFilter) query = query.or(searchFilter);
       if (phonePattern) query = query.like('phone_normalized', phonePattern);
 
       const { data, count: exactCount, error } = await query;
@@ -349,6 +346,12 @@ export default function ContactsPage() {
   const allTags = Object.values(tagsMap).sort((a, b) =>
     a.name.localeCompare(b.name)
   );
+  const normalizedTagSearch = tagFilterSearch.trim().toLowerCase();
+  const filteredTags = normalizedTagSearch
+    ? allTags.filter((tag) =>
+        tag.name.toLowerCase().includes(normalizedTagSearch)
+      )
+    : allTags;
   const hasActiveFilters =
     search.trim().length > 0 || selectedTagIds.length > 0 || countryCode !== null;
 
@@ -463,27 +466,56 @@ export default function ContactsPage() {
                   {t('noTagsYet')}
                 </p>
               ) : (
-                <div className="max-h-64 overflow-y-auto py-1">
-                  {allTags.map((tag) => (
-                    <label
-                      key={tag.id}
-                      className="flex items-center gap-2.5 px-3 py-1.5 cursor-pointer hover:bg-muted/50"
-                    >
-                      <Checkbox
-                        checked={selectedTagIds.includes(tag.id)}
-                        onCheckedChange={() => toggleTagFilter(tag.id)}
-                        aria-label={t('filterByTag', { name: tag.name })}
+                <>
+                  <div className="p-2 border-b border-border">
+                    <div className="relative">
+                      <Search className="absolute left-2 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
+                      <Input
+                        value={tagFilterSearch}
+                        onChange={(e) => setTagFilterSearch(e.target.value)}
+                        placeholder={t('searchTagsPlaceholder')}
+                        className="h-8 pl-7 pr-7 text-xs bg-background border-border"
                       />
-                      <span
-                        className="size-2.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: tag.color }}
-                      />
-                      <span className="text-sm text-popover-foreground truncate">
-                        {tag.name}
-                      </span>
-                    </label>
-                  ))}
-                </div>
+                      {tagFilterSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setTagFilterSearch('')}
+                          aria-label={t('clearTagSearch')}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                        >
+                          <X className="size-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {filteredTags.length === 0 ? (
+                    <p className="px-3 py-4 text-sm text-muted-foreground text-center">
+                      {t('noTagsMatch')}
+                    </p>
+                  ) : (
+                    <div className="max-h-64 overflow-y-auto py-1">
+                      {filteredTags.map((tag) => (
+                        <label
+                          key={tag.id}
+                          className="flex items-center gap-2.5 px-3 py-1.5 cursor-pointer hover:bg-muted/50"
+                        >
+                          <Checkbox
+                            checked={selectedTagIds.includes(tag.id)}
+                            onCheckedChange={() => toggleTagFilter(tag.id)}
+                            aria-label={t('filterByTag', { name: tag.name })}
+                          />
+                          <span
+                            className="size-2.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: tag.color }}
+                          />
+                          <span className="text-sm text-popover-foreground truncate">
+                            {tag.name}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
             </PopoverContent>
           </Popover>

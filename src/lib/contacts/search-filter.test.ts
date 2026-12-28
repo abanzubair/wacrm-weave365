@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  contactRpcSearchPattern,
   contactSearchFilter,
   contactSearchPattern,
   phoneSearchDigits,
@@ -93,5 +94,24 @@ describe('contactSearchPattern', () => {
 
   it('returns null when nothing searchable is left', () => {
     expect(contactSearchPattern(' ,()* ')).toBeNull();
+  });
+});
+
+describe('contactRpcSearchPattern', () => {
+  it('preserves colons and slashes for prefixed tag names', () => {
+    expect(contactRpcSearchPattern('State: Karnataka')).toBe('State: Karnataka');
+    expect(contactRpcSearchPattern('Online / D2C')).toBe('Online / D2C');
+  });
+
+  it('escapes SQL LIKE wildcards', () => {
+    expect(contactRpcSearchPattern('100%_off\\now')).toBe('100\\%\\_off\\\\now');
+  });
+
+  it('normalizes phone-shaped searches to digits', () => {
+    expect(contactRpcSearchPattern('+91 91084-66668')).toBe('919108466668');
+  });
+
+  it('returns null for blank input', () => {
+    expect(contactRpcSearchPattern('   ')).toBeNull();
   });
 });

@@ -23,6 +23,20 @@ export function contactSearchPattern(rawSearch: string): string | null {
   return search ? escapeLikeUnderscore(search) : null;
 }
 
+/**
+ * Search pattern for parameterized RPC calls (`filter_contacts_by_tags`).
+ * Unlike PostgREST `.or()` strings, RPC parameters cannot break filter syntax,
+ * so colons/slashes used in prefixed tags (e.g. `State: Karnataka`,
+ * `Type: Online / D2C Saree Store`) are preserved.
+ */
+export function contactRpcSearchPattern(rawSearch: string): string | null {
+  const digits = phoneSearchDigits(rawSearch);
+  if (digits) return digits;
+  const trimmed = rawSearch.trim();
+  if (!trimmed) return null;
+  return trimmed.replace(/[\\%_]/g, '\\$&');
+}
+
 export interface ContactSearchOptions {
   includeEmail?: boolean;
 }
