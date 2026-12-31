@@ -61,8 +61,20 @@ export interface BroadcastSendOutcome {
   interruption: BroadcastSendInterruption | null;
 }
 
+export interface BroadcastScheduleOutcome {
+  broadcastId: string;
+}
+
+interface ScheduleBroadcastPayload extends BroadcastPayload {
+  /** ISO-8601 UTC timestamp strictly in the future. */
+  scheduledAt: string;
+}
+
 interface UseBroadcastSendingReturn {
   createAndSendBroadcast: (payload: BroadcastPayload) => Promise<BroadcastSendOutcome>;
+  scheduleBroadcast: (
+    payload: ScheduleBroadcastPayload,
+  ) => Promise<BroadcastScheduleOutcome>;
   isProcessing: boolean;
   progress: number;
 }
@@ -290,6 +302,199 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
       .filter((c): c is Contact => Boolean(c));
   }
 
+  /**
+   * Shared setup for immediate and scheduled broadcasts: resolves the
+   * user/account + audience contacts, creates the `broadcasts` row in
+   * `initialStatus`, and inserts every `broadcast_recipients` row with
+   * frozen `template_params` so server-side delivery sends the exact
+   * personalized values resolved at creation time.
+   */
+  async function prepareBroadcastWithRecipients(
+    supabase: ReturnType<typeof createClient>,
+    payload: BroadcastPayload,
+    initialStatus: 'sending' | 'draft',
+  ): Promise<{
+    broadcastId: string;
+    contactCount: number;
+    headerMediaOverride?: string;
+  }> {
+    // ── Step 0: Resolve current user ──────────────────────────────
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    const user = session?.user;
+    if (!user) {
+      throw new Error(t('notSignedIn'));
+    }
+    if (!accountId) {
+      throw new Error(t('notLinkedToAccount'));
+    }
+
+    // ── Step 1: Resolve audience contacts ─────────────────────────
+    setProgress(5);
+    const contacts = await resolveAudience(payload.audience);
+
+    if (contacts.length === 0) {
+      throw new Error(t('noContactsForAudience'));
+    }
+
+    const headerType = payload.template.header_type;
+    const isMediaHeader =
+      headerType === 'image' ||
+      headerType === 'video' ||
+      headerType === 'document';
+    const trimmedHeaderUrl = payload.headerMediaUrl?.trim();
+    const headerMediaOverride =
+      isMediaHeader &&
+      trimmedHeaderUrl &&
+      trimmedHeaderUrl !== (payload.template.header_media_url ?? '').trim()
+        ? trimmedHeaderUrl
+        : undefined;
+
+    // ── Step 2: Create broadcast row ──────────────────────────────
+    setProgress(10);
+    const audienceFilter: Record<string, unknown> = {
+      type: payload.audience.type,
+      tagIds: payload.audience.tagIds,
+      customField: payload.audience.customField,
+      excludeTagIds: payload.audience.excludeTagIds,
+      countryCode: payload.audience.countryCode,
+    };
+    if (headerMediaOverride) {
+      audienceFilter.headerMediaUrl = headerMediaOverride;
+    }
+
+    const { data: broadcast, error: broadcastError } = await supabase
+      .from('broadcasts')
+      .insert({
+        user_id: user.id,
+        account_id: accountId,
+        name: payload.name,
+        template_name: payload.template.name,
+        template_language: payload.template.language ?? 'en_US',
+        template_variables: payload.variables,
+        audience_filter: audienceFilter,
+        status: initialStatus,
+        total_recipients: contacts.length,
+        sent_count: 0,
+        delivered_count: 0,
+        read_count: 0,
+        replied_count: 0,
+        failed_count: 0,
+      })
+      .select()
+      .single();
+
+    if (broadcastError || !broadcast) {
+      throw new Error(
+        t('createBroadcastFailed', {
+          error: broadcastError?.message ?? t('unknownErrorLower'),
+        }),
+      );
+    }
+
+    // ── Step 3: Insert recipient rows with frozen params ──────────
+    setProgress(20);
+    const customValueIndex = await fetchCustomValueIndex(
+      supabase,
+      contacts.map((c) => c.id),
+    );
+    const paramsByContact = new Map(
+      contacts.map((contact) => [
+        contact.id,
+        resolveVariables(
+          payload.variables,
+          contact,
+          customValueIndex.get(contact.id),
+        ),
+      ]),
+    );
+    const recipientRows = contacts.map((contact) => ({
+      broadcast_id: broadcast.id,
+      contact_id: contact.id,
+      status: 'pending' as const,
+      template_params: paramsByContact.get(contact.id) ?? [],
+    }));
+
+    for (let i = 0; i < recipientRows.length; i += INSERT_BATCH_SIZE) {
+      const batch = recipientRows.slice(i, i + INSERT_BATCH_SIZE);
+      const { error: recipientError } = await supabase
+        .from('broadcast_recipients')
+        .insert(batch);
+      if (recipientError) {
+        await supabase
+          .from('broadcasts')
+          .update({
+            status: 'failed',
+            scheduled_at: null,
+            failed_count: contacts.length,
+            delivery_lease_until: null,
+          })
+          .eq('id', broadcast.id);
+        throw new Error(
+          t('insertRecipientBatchFailed', {
+            batch: i / INSERT_BATCH_SIZE + 1,
+            error: recipientError.message,
+          }),
+        );
+      }
+    }
+
+    return {
+      broadcastId: broadcast.id as string,
+      contactCount: contacts.length,
+      headerMediaOverride,
+    };
+  }
+
+  async function scheduleBroadcast(
+    payload: ScheduleBroadcastPayload,
+  ): Promise<BroadcastScheduleOutcome> {
+    setIsProcessing(true);
+    setProgress(0);
+
+    const supabase = createClient();
+
+    try {
+      const parsed = new Date(payload.scheduledAt);
+      if (Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()) {
+        throw new Error(t('invalidScheduleTime'));
+      }
+
+      // Create as `draft` until every recipient batch is inserted so a
+      // cron tick can never pick up a partially populated campaign.
+      const { broadcastId } = await prepareBroadcastWithRecipients(
+        supabase,
+        payload,
+        'draft',
+      );
+
+      setProgress(85);
+      const { error: scheduleError } = await supabase
+        .from('broadcasts')
+        .update({
+          status: 'scheduled',
+          scheduled_at: parsed.toISOString(),
+        })
+        .eq('id', broadcastId);
+
+      if (scheduleError) {
+        await supabase
+          .from('broadcasts')
+          .update({ status: 'failed', scheduled_at: null })
+          .eq('id', broadcastId);
+        throw new Error(
+          t('scheduleBroadcastFailed', { error: scheduleError.message }),
+        );
+      }
+
+      setProgress(100);
+      return { broadcastId };
+    } finally {
+      setIsProcessing(false);
+    }
+  }
+
   async function createAndSendBroadcast(payload: BroadcastPayload): Promise<BroadcastSendOutcome> {
     setIsProcessing(true);
     setProgress(0);
@@ -297,124 +502,12 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
     const supabase = createClient();
 
     try {
-      // ── Step 0: Resolve current user ──────────────────────────────
-      // broadcasts.user_id is NOT NULL + guarded by RLS
-      // (auth.uid() = user_id). Without this, the INSERT below was
-      // silently failing with 23502 / 42501 — the wizard would
-      // no-op with no feedback.
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      const user = session?.user;
-      if (!user) {
-        throw new Error(t('notSignedIn'));
-      }
-      if (!accountId) {
-        throw new Error(t('notLinkedToAccount'));
-      }
-
-      // ── Step 1: Resolve audience contacts ─────────────────────────
-      setProgress(5);
-      const contacts = await resolveAudience(payload.audience);
-
-      if (contacts.length === 0) {
-        throw new Error(t('noContactsForAudience'));
-      }
-
-      // ── Step 2: Create broadcast row ──────────────────────────────
-      setProgress(10);
-      const { data: broadcast, error: broadcastError } = await supabase
-        .from('broadcasts')
-        .insert({
-          user_id: user.id,
-          account_id: accountId,
-          name: payload.name,
-          template_name: payload.template.name,
-          template_language: payload.template.language ?? 'en_US',
-          template_variables: payload.variables,
-          audience_filter: {
-            type: payload.audience.type,
-            tagIds: payload.audience.tagIds,
-            customField: payload.audience.customField,
-            excludeTagIds: payload.audience.excludeTagIds,
-            countryCode: payload.audience.countryCode,
-          },
-          status: 'sending',
-          total_recipients: contacts.length,
-          sent_count: 0,
-          delivered_count: 0,
-          read_count: 0,
-          replied_count: 0,
-          failed_count: 0,
-        })
-        .select()
-        .single();
-
-      if (broadcastError || !broadcast) {
-        throw new Error(
-          t('createBroadcastFailed', {
-            error: broadcastError?.message ?? t('unknownErrorLower'),
-          }),
-        );
-      }
-
-      // ── Step 3: Insert recipient rows ─────────────────────────────
-      // Custom values are fetched BEFORE the insert so each row can
-      // carry its resolved template params. Those params are what makes
-      // the campaign resumable server-side (issue #472): the send loop
-      // below runs in this browser tab, and if the tab goes away the
-      // only record of what {{1}} should be for each contact is this
-      // column. Resolving once here also means the resume sends exactly
-      // what this pass would have.
-      setProgress(20);
-      const customValueIndex = await fetchCustomValueIndex(
+      const { broadcastId } = await prepareBroadcastWithRecipients(
         supabase,
-        contacts.map((c) => c.id),
+        payload,
+        'sending',
       );
-      const paramsByContact = new Map(
-        contacts.map((contact) => [
-          contact.id,
-          resolveVariables(
-            payload.variables,
-            contact,
-            customValueIndex.get(contact.id),
-          ),
-        ]),
-      );
-      const recipientRows = contacts.map((contact) => ({
-        broadcast_id: broadcast.id,
-        contact_id: contact.id,
-        status: 'pending' as const,
-        template_params: paramsByContact.get(contact.id) ?? [],
-      }));
-
-      for (let i = 0; i < recipientRows.length; i += INSERT_BATCH_SIZE) {
-        const batch = recipientRows.slice(i, i + INSERT_BATCH_SIZE);
-        const { error: recipientError } = await supabase
-          .from('broadcast_recipients')
-          .insert(batch);
-        if (recipientError) {
-          // Previous impl logged and marched on — the broadcast then ran
-          // with an incomplete recipient set, so webhook status updates
-          // couldn't find some rows and the aggregate counts drifted.
-          // Flip the broadcast to failed so the user sees the problem
-          // immediately, then throw to abort the send loop.
-          await supabase
-            .from('broadcasts')
-            .update({
-              status: 'failed',
-              failed_count: contacts.length,
-              delivery_lease_until: null,
-            })
-            .eq('id', broadcast.id);
-          throw new Error(
-            t('insertRecipientBatchFailed', {
-              batch: i / INSERT_BATCH_SIZE + 1,
-              error: recipientError.message,
-            }),
-          );
-        }
-      }
+      const broadcast = { id: broadcastId };
 
       // ── Step 4: Fetch recipients back (joined contact) ────────────
       setProgress(30);
@@ -602,5 +695,5 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
     }
   }
 
-  return { createAndSendBroadcast, isProcessing, progress };
+  return { createAndSendBroadcast, scheduleBroadcast, isProcessing, progress };
 }

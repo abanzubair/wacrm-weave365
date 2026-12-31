@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase/client';
 import { fetchAllPages } from '@/lib/supabase/paged-query';
 import { Broadcast, BroadcastRecipient, RecipientStatus } from '@/types';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   Table,
   TableBody,
@@ -35,6 +36,8 @@ import {
   Trash2,
   PlayCircle,
   RotateCcw,
+  CalendarClock,
+  XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -147,6 +150,11 @@ function downloadBlob(filename: string, content: string) {
   URL.revokeObjectURL(url);
 }
 
+function toLocalDateTimeInput(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 export default function BroadcastDetailPage() {
   const params = useParams();
   const router = useRouter();
@@ -167,6 +175,10 @@ export default function BroadcastDetailPage() {
   const [resumingScope, setResumingScope] = useState<
     'pending' | 'failed' | null
   >(null);
+  const [rescheduleLocal, setRescheduleLocal] = useState('');
+  const [scheduleBusy, setScheduleBusy] = useState<'reschedule' | 'cancel' | null>(
+    null,
+  );
 
   const fetchData = useCallback(async () => {
     try {
@@ -180,6 +192,12 @@ export default function BroadcastDetailPage() {
 
       if (bcError) throw bcError;
       setBroadcast(bc);
+      if (bc.scheduled_at) {
+        const scheduledDate = new Date(bc.scheduled_at);
+        if (!Number.isNaN(scheduledDate.getTime())) {
+          setRescheduleLocal(toLocalDateTimeInput(scheduledDate));
+        }
+      }
       setDeliveryInFlight(await isBroadcastDeliveryInFlight(supabase, broadcastId));
 
       const recs = await fetchAllPages<BroadcastRecipient>((from, to) =>
@@ -285,6 +303,75 @@ export default function BroadcastDetailPage() {
     }
   }
 
+  async function handleReschedule() {
+    if (!rescheduleLocal) {
+      toast.error(t('toastScheduleInvalid'));
+      return;
+    }
+    const parsed = new Date(rescheduleLocal);
+    if (Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()) {
+      toast.error(t('toastSchedulePast'));
+      return;
+    }
+    setScheduleBusy('reschedule');
+    try {
+      const supabase = createClient();
+      const { data: updated, error: updErr } = await supabase
+        .from('broadcasts')
+        .update({ scheduled_at: parsed.toISOString() })
+        .eq('id', broadcastId)
+        .eq('status', 'scheduled')
+        .select('id');
+      if (updErr) throw updErr;
+      if (!updated || updated.length === 0) {
+        toast.error(t('toastScheduleChanged'));
+        await fetchData();
+        return;
+      }
+      toast.success(
+        t('toastRescheduled', { time: parsed.toLocaleString() }),
+      );
+      await fetchData();
+    } catch (err) {
+      toast.error(
+        t('toastScheduleUpdateFailed', {
+          error: err instanceof Error ? err.message : t('unknownError'),
+        }),
+      );
+    } finally {
+      setScheduleBusy(null);
+    }
+  }
+
+  async function handleCancelSchedule() {
+    setScheduleBusy('cancel');
+    try {
+      const supabase = createClient();
+      const { data: updated, error: updErr } = await supabase
+        .from('broadcasts')
+        .update({ status: 'draft', scheduled_at: null })
+        .eq('id', broadcastId)
+        .eq('status', 'scheduled')
+        .select('id');
+      if (updErr) throw updErr;
+      if (!updated || updated.length === 0) {
+        toast.error(t('toastScheduleChanged'));
+        await fetchData();
+        return;
+      }
+      toast.success(t('toastScheduleCanceled'));
+      await fetchData();
+    } catch (err) {
+      toast.error(
+        t('toastScheduleUpdateFailed', {
+          error: err instanceof Error ? err.message : t('unknownError'),
+        }),
+      );
+    } finally {
+      setScheduleBusy(null);
+    }
+  }
+
   async function handleDelete() {
     setDeleting(true);
     const supabase = createClient();
@@ -362,12 +449,23 @@ export default function BroadcastDetailPage() {
                 {tStatus(status.label)}
               </span>
             </div>
-            <div className="mt-1 flex items-center gap-3 text-sm text-muted-foreground">
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
               <span>{t('template', { name: broadcast.template_name })}</span>
               <span>-</span>
               <span>
                 {t('createdAt', { date: new Date(broadcast.created_at).toLocaleDateString() })}
               </span>
+              {broadcast.scheduled_at && (
+                <>
+                  <span>-</span>
+                  <span className="inline-flex items-center gap-1 text-blue-400">
+                    <CalendarClock className="h-3.5 w-3.5" />
+                    {t('scheduledFor', {
+                      time: new Date(broadcast.scheduled_at).toLocaleString(),
+                    })}
+                  </span>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -416,9 +514,98 @@ export default function BroadcastDetailPage() {
         )}
       </div>
 
+      {/* Scheduled controls */}
+      {broadcast.status === 'scheduled' && (
+        <div className="space-y-4 rounded-xl border border-blue-500/20 bg-blue-500/5 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-sm">
+              <CalendarClock className="mt-0.5 h-4 w-4 shrink-0 text-blue-400" />
+              <div>
+                <p className="font-medium text-foreground">
+                  {t('scheduledBannerTitle')}
+                </p>
+                <p className="mt-0.5 text-muted-foreground">
+                  {t('scheduledBannerHint', {
+                    count: pendingCount,
+                    time: broadcast.scheduled_at
+                      ? new Date(broadcast.scheduled_at).toLocaleString()
+                      : '-',
+                  })}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {pendingCount > 0 && (
+                <Button
+                  size="sm"
+                  onClick={() => handleResume('pending')}
+                  disabled={resumingScope !== null || scheduleBusy !== null}
+                >
+                  {resumingScope === 'pending' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Send className="h-3.5 w-3.5" />
+                  )}
+                  {t('sendNow')}
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleCancelSchedule}
+                disabled={resumingScope !== null || scheduleBusy !== null}
+                className="border-border text-muted-foreground hover:bg-muted"
+              >
+                {scheduleBusy === 'cancel' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <XCircle className="h-3.5 w-3.5" />
+                )}
+                {t('cancelSchedule')}
+              </Button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-end gap-2 border-t border-blue-500/15 pt-3">
+            <div className="min-w-[220px] flex-1 sm:max-w-xs">
+              <label
+                htmlFor="broadcast-reschedule-at"
+                className="mb-1 block text-xs font-medium text-muted-foreground"
+              >
+                {t('rescheduleLabel')}
+              </label>
+              <Input
+                id="broadcast-reschedule-at"
+                type="datetime-local"
+                value={rescheduleLocal}
+                min={toLocalDateTimeInput(new Date(Date.now() + 60 * 1000))}
+                onChange={(e) => setRescheduleLocal(e.target.value)}
+                className="border-border bg-muted text-foreground"
+              />
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleReschedule}
+              disabled={scheduleBusy !== null || resumingScope !== null || !rescheduleLocal}
+              className="h-9 border-border text-foreground hover:bg-muted"
+            >
+              {scheduleBusy === 'reschedule' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <CalendarClock className="h-3.5 w-3.5" />
+              )}
+              {t('rescheduleButton')}
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Resume / retry (issue #472). Only rendered when there is
           actually something outstanding. */}
-      {!deliveryInFlight && (pendingCount > 0 || retryableCount > 0) && (
+      {broadcast.status !== 'scheduled' &&
+        !deliveryInFlight &&
+        (pendingCount > 0 || retryableCount > 0) && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4">
           <div className="text-sm">
             <p className="font-medium text-foreground">

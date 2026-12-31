@@ -994,7 +994,20 @@
       "toastResumeStartedCapped": "Sending {count} recipients in the background. {remaining} more will need another run.",
       "toastResumeFailed": "Could not resume: {error}",
       "unknownError": "Unknown error",
-      "unknownContact": "Unknown"
+      "unknownContact": "Unknown",
+      "scheduledFor": "Scheduled for {time}",
+      "scheduledBannerTitle": "Broadcast scheduled",
+      "scheduledBannerHint": "{count} {count, plural, =1 {recipient} other {recipients}} queued for {time}.",
+      "sendNow": "Send now",
+      "cancelSchedule": "Cancel schedule",
+      "rescheduleLabel": "Reschedule date & time",
+      "rescheduleButton": "Update schedule",
+      "toastScheduleInvalid": "Choose a valid date and time.",
+      "toastSchedulePast": "Scheduled time must be in the future.",
+      "toastScheduleChanged": "This broadcast is no longer scheduled.",
+      "toastRescheduled": "Rescheduled for {time}",
+      "toastScheduleCanceled": "Schedule canceled — moved back to draft",
+      "toastScheduleUpdateFailed": "Failed to update schedule: {error}"
     },
     "new": {
       "title": "New Broadcast",
@@ -1012,7 +1025,8 @@
       "toastDraftSaved": "Draft saved",
       "broadcastFailed": "Broadcast failed",
       "toastSendTakenOver": "Another delivery took over this broadcast, so this tab stopped sending. Open the broadcast to follow its progress.",
-      "toastSendInterrupted": "Sending stopped because the connection to the server dropped. Open the broadcast and select Resume sending to reach the remaining recipients. The button appears within 5 minutes."
+      "toastSendInterrupted": "Sending stopped because the connection to the server dropped. Open the broadcast and select Resume sending to reach the remaining recipients. The button appears within 5 minutes.",
+      "toastScheduled": "Broadcast scheduled for {time}"
     },
     "wizard": {
       "next": "Next",
@@ -1127,7 +1141,19 @@
         "estimatedReach": "Estimated Reach",
         "language": "Language",
         "confirmTitle": "Confirm Broadcast",
-        "confirmDesc": "You are about to send this broadcast to <b>{count, number}</b> {count, plural, =1 {contact} other {contacts}} using the <b>{template}</b> template. This action cannot be undone."
+        "confirmDesc": "You are about to send this broadcast to <b>{count, number}</b> {count, plural, =1 {contact} other {contacts}} using the <b>{template}</b> template. This action cannot be undone.",
+        "timingLabel": "Delivery Timing",
+        "modeNow": "Send now",
+        "modeSchedule": "Schedule for later",
+        "scheduleDateTime": "Date & time (your local timezone)",
+        "scheduleInvalid": "Choose a valid date and time.",
+        "schedulePast": "Scheduled time must be in the future.",
+        "scheduleTimezoneHint": "Will be sent at {time} (requires /api/broadcasts/cron to be enabled).",
+        "scheduledFor": "Scheduled for:",
+        "scheduling": "Scheduling...",
+        "scheduleButton": "Schedule Broadcast",
+        "confirmScheduleTitle": "Confirm Scheduled Broadcast",
+        "confirmScheduleDesc": "This broadcast will be scheduled for <b>{count, number}</b> {count, plural, =1 {contact} other {contacts}} using the <b>{template}</b> template at <b>{time}</b>."
       }
     },
     "sending": {
@@ -1142,7 +1168,9 @@
       "fetchRecipientsFailed": "Failed to fetch broadcast recipients",
       "apiRequestFailed": "Broadcast API request failed",
       "noPhoneOnContact": "No phone number on contact",
-      "unknownError": "Unknown error"
+      "unknownError": "Unknown error",
+      "invalidScheduleTime": "Scheduled time must be a valid future date and time.",
+      "scheduleBroadcastFailed": "Failed to schedule broadcast: {error}"
     }
   },
   "Automations": {
